@@ -236,16 +236,18 @@ class Particle {
   }
 }
 
-// ── Power-up: disparo triple ──────────────────────────────────────────────────
+// ── Power-ups: disparo triple y Bomba Nova ──────────────────────────────────────────────────
 const HITS_PER_LARGE  = 7;     // destrucciones por asteroide grande: 1 + 2 + 4
 const POWERUP_TTL     = 10;    // segundos en pantalla antes de desaparecer
 const TRIPLE_DURATION = 10;    // segundos de efecto
 const TRIPLE_SPREAD   = 0.2;   // radianes entre balas del abanico
+const NOVA_FLASH      = 0.6;   // segundos que dura el destello de la bomba
 
 class PowerUp {
-  constructor(x, y) {
+  constructor(x, y, kind) {
     this.x = x;
     this.y = y;
+    this.kind = kind;   // 'triple' | 'nova'
     const angle = rand(0, Math.PI * 2);
     const speed = rand(20, 40);
     this.vx     = Math.cos(angle) * speed;
@@ -268,17 +270,26 @@ class PowerUp {
 
     ctx.save();
     ctx.translate(this.x, this.y);
-    ctx.strokeStyle = '#0ff';
+    ctx.strokeStyle = this.kind === 'nova' ? '#f80' : '#0ff';
     ctx.lineWidth   = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Icono: tres líneas en abanico
     ctx.beginPath();
-    for (const [x, y] of [[-5, -4], [0, -6], [5, -4]]) {
-      ctx.moveTo(0, 5);
-      ctx.lineTo(x, y);
+    if (this.kind === 'nova') {
+      // Icono: estrella de ocho rayos
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.moveTo(Math.cos(a) * 2, Math.sin(a) * 2);
+        ctx.lineTo(Math.cos(a) * 7, Math.sin(a) * 7);
+      }
+    } else {
+      // Icono: tres líneas en abanico
+      for (const [x, y] of [[-5, -4], [0, -6], [5, -4]]) {
+        ctx.moveTo(0, 5);
+        ctx.lineTo(x, y);
+      }
     }
     ctx.stroke();
     ctx.restore();
@@ -290,6 +301,9 @@ let ship, bullets, asteroids, particles;
 let powerUps;
 let hitsToPowerUp;    // asteroides por destruir hasta que aparezca (uno por nivel)
 let tripleShotTimer;  // global: ship.reset() no debe borrarlo al cambiar de nivel
+let hitsToNova;       // igual que hitsToPowerUp, para la Bomba Nova
+let hasNova;          // bomba recogida y sin usar (máximo una)
+let novaTimer, novaX, novaY;  // destello de la explosión
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
@@ -304,8 +318,12 @@ function spawnAsteroids(count) {
     } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
     asteroids.push(new Asteroid(x, y, 3));
   }
-  // Sorteo en la primera mitad del nivel, para que haya tiempo de usarlo
-  hitsToPowerUp = randInt(1, Math.ceil(count * HITS_PER_LARGE / 2));
+  // Sorteo en la primera mitad del nivel, para que haya tiempo de usarlos
+  const lastDrop = Math.ceil(count * HITS_PER_LARGE / 2);
+  hitsToPowerUp = randInt(1, lastDrop);
+  do {
+    hitsToNova = randInt(1, lastDrop);
+  } while (hitsToNova === hitsToPowerUp);
 }
 
 function initGame() {
@@ -315,6 +333,8 @@ function initGame() {
   particles = [];
   powerUps  = [];
   tripleShotTimer = 0;
+  hasNova   = false;
+  novaTimer = 0;
   score  = 0;
   lives  = 3;
   level  = 1;
@@ -325,7 +345,7 @@ function initGame() {
 function nextLevel() {
   level++;
   bullets   = [];
-  particles = [];
+  hasNova   = false;   // la bomba no pasa al siguiente nivel
   ship.reset();
   spawnAsteroids(3 + level);
 }
@@ -347,6 +367,23 @@ function killShip() {
   }
 }
 
+function detonateNova() {
+  // Si el disparo triple del nivel aún no ha salido, se suelta ahora para no perderlo
+  if (hitsToPowerUp > 0) {
+    powerUps.push(new PowerUp(asteroids[0].x, asteroids[0].y, 'triple'));
+    hitsToPowerUp = 0;
+  }
+  for (const a of asteroids) {
+    score += POINTS[a.size];
+    explode(a.x, a.y, a.size * 5);
+  }
+  asteroids = [];
+  hasNova   = false;
+  novaTimer = NOVA_FLASH;
+  novaX     = ship.x;
+  novaY     = ship.y;
+}
+
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
   if (state === 'gameover') {
@@ -363,16 +400,21 @@ function update(dt) {
     asteroids.forEach(a => a.update(dt));
     powerUps.forEach(p => p.update(dt));
     powerUps = powerUps.filter(p => !p.dead);
+    if (novaTimer > 0) novaTimer -= dt;
     if (deadTimer <= 0) { state = 'playing'; ship.reset(); }
     return;
   }
 
   if (tripleShotTimer > 0) tripleShotTimer -= dt;
+  if (novaTimer > 0) novaTimer -= dt;
 
   // Disparar
   if (pressed('Space')) {
     bullets.push(...ship.tryShoot());
   }
+
+  // Activar Bomba Nova
+  if (pressed('KeyB') && hasNova) detonateNova();
 
   ship.update(dt);
   bullets.forEach(b => b.update(dt));
@@ -394,7 +436,8 @@ function update(dt) {
         score += POINTS[a.size];
         explode(a.x, a.y, a.size * 5);
         newAsteroids.push(...a.split());
-        if (--hitsToPowerUp === 0) powerUps.push(new PowerUp(a.x, a.y));
+        if (--hitsToPowerUp === 0) powerUps.push(new PowerUp(a.x, a.y, 'triple'));
+        if (--hitsToNova === 0)    powerUps.push(new PowerUp(a.x, a.y, 'nova'));
       }
     }
   }
@@ -416,7 +459,8 @@ function update(dt) {
     for (const p of powerUps) {
       if (dist(ship, p) < ship.radius + p.radius) {
         p.dead = true;
-        tripleShotTimer = TRIPLE_DURATION;
+        if (p.kind === 'nova') hasNova = true;
+        else tripleShotTimer = TRIPLE_DURATION;
         explode(p.x, p.y, 10);
       }
     }
@@ -463,6 +507,26 @@ function drawHUD() {
     ctx.fillStyle = '#0ff';
     ctx.fillText(`TRIPLE  ${Math.ceil(tripleShotTimer)}s`, 14, 46);
   }
+
+  if (hasNova) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#f80';
+    ctx.fillText('NOVA [B]', W - 14, 46);
+  }
+}
+
+function drawNova() {
+  if (novaTimer <= 0) return;
+  const t = novaTimer / NOVA_FLASH;   // de 1 a 0
+
+  ctx.fillStyle = `rgba(255,255,255,${(t * 0.5).toFixed(2)})`;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = `rgba(255,136,0,${t.toFixed(2)})`;
+  ctx.lineWidth   = 4;
+  ctx.beginPath();
+  ctx.arc(novaX, novaY, (1 - t) * 900, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
 function drawOverlay(title, sub) {
@@ -484,6 +548,7 @@ function draw() {
   powerUps.forEach(p => p.draw());
   bullets.forEach(b => b.draw());
   ship.draw();
+  drawNova();
 
   drawHUD();
 

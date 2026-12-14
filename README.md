@@ -2,6 +2,11 @@
 
 Clon del clásico arcade **Asteroids** implementado en canvas HTML5 puro, sin dependencias ni bundler.
 
+## Instrucciones:
+1. Instruccion 1
+2. Instruccion 2
+3. Instruccion 3
+
 ## Demo:
 
 [Asteroids demo](https://klerith.github.io/claude-asteroids/)

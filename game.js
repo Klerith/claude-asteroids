@@ -17,6 +17,7 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 
+
 function pressed(code) {
   const val = justPressed[code];
   justPressed[code] = false;

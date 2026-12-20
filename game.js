@@ -9,8 +9,13 @@ const H = 600;
 const keys = {};
 const justPressed = {};
 
-
-
+window.addEventListener('keydown', e => {
+  justPressed[e.code] = !keys[e.code];
+  keys[e.code] = true;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code))
+    e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
 
 function pressed(code) {
   const val = justPressed[code];
@@ -127,6 +132,7 @@ class Ship {
     this.thrusting     = false;
     this.invincible    = 3;
     this.shootCooldown = 0;
+    this.tripleTimer   = 0;
     this.dead          = false;
   }
 
@@ -134,6 +140,7 @@ class Ship {
     if (this.dead) return;
     if (this.invincible    > 0) this.invincible    -= dt;
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
+    if (this.tripleTimer   > 0) this.tripleTimer   -= dt;
 
     const ROT   = 3.5;   // rad/s
     const THRUST = 260;  // px/s²
@@ -160,6 +167,9 @@ class Ship {
     const NOSE = 21;
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
+    if (this.tripleTimer > 0) {
+      return [-SPREAD, 0, SPREAD].map(d => new Bullet(ox, oy, this.angle + d));
+    }
     return [new Bullet(ox, oy, this.angle)];
   }
 
@@ -194,6 +204,55 @@ class Ship {
       ctx.stroke();
     }
 
+    ctx.restore();
+  }
+}
+
+// ── PowerUp (triple disparo) ─────────────────────────────────────────────────
+const TRIPLE_DURATION = 5;   // segundos que dura el efecto
+const SPREAD          = 0.25; // separación angular entre balas del abanico (rad)
+const POWERUP_FORCE_KILLS = 12; // garantiza el powerup en cada nivel antes de N destrucciones
+
+class PowerUp {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.vx = rand(-20, 20);
+    this.vy = rand(-20, 20);
+    this.radius = 12;
+    this.ttl  = 10;   // desaparece si no se recoge
+    this.dead = false;
+  }
+
+  update(dt) {
+    this.x = wrap(this.x + this.vx * dt, W);
+    this.y = wrap(this.y + this.vy * dt, H);
+    this.ttl -= dt;
+    if (this.ttl <= 0) this.dead = true;
+  }
+
+  draw() {
+    // Parpadeo en los últimos 2 s
+    if (this.ttl < 2 && Math.floor(this.ttl * 8) % 2 === 0) return;
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.strokeStyle = '#0ff';
+    ctx.lineWidth   = 1.5;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    ctx.moveTo( 0, -this.radius);
+    ctx.lineTo( this.radius, 0);
+    ctx.lineTo( 0,  this.radius);
+    ctx.lineTo(-this.radius, 0);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle    = '#0ff';
+    ctx.font         = 'bold 14px monospace';
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('3', 0, 1);
     ctx.restore();
   }
 }
@@ -233,6 +292,7 @@ class Particle {
 // ── Estado del juego ──────────────────────────────────────────────────────────
 let ship, bullets, asteroids, particles;
 let score, lives, level;
+let powerUp, powerUpSpawned, kills;   // powerUpSpawned y kills: por nivel
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
 
@@ -257,6 +317,9 @@ function initGame() {
   lives  = 3;
   level  = 1;
   state  = 'playing';
+  powerUp        = null;
+  powerUpSpawned = false;
+  kills          = 0;
   spawnAsteroids(4);
 }
 
@@ -264,7 +327,12 @@ function nextLevel() {
   level++;
   bullets   = [];
   particles = [];
+  powerUp        = null;
+  powerUpSpawned = false;   // el powerup vuelve a salir una vez en el nuevo nivel
+  kills          = 0;
+  const triple = ship.tripleTimer;   // el efecto sobrevive al cambio de nivel
   ship.reset();
+  ship.tripleTimer = triple;
   spawnAsteroids(3 + level);
 }
 
@@ -312,6 +380,17 @@ function update(dt) {
   asteroids.forEach(a => a.update(dt));
   particles.forEach(p => p.update(dt));
 
+  // Powerup: movimiento, expiración y recogida
+  if (powerUp) {
+    powerUp.update(dt);
+    if (powerUp.dead) {
+      powerUp = null;
+    } else if (dist(ship, powerUp) < ship.radius + powerUp.radius) {
+      ship.tripleTimer = TRIPLE_DURATION;
+      powerUp = null;
+    }
+  }
+
   bullets   = bullets.filter(b => !b.dead);
   particles = particles.filter(p => !p.dead);
 
@@ -325,6 +404,16 @@ function update(dt) {
         score += POINTS[a.size];
         explode(a.x, a.y, a.size * 5);
         newAsteroids.push(...a.split());
+
+        // Powerup: aleatorio, solo una vez por partida
+        kills++;
+        // No se genera en el último asteroide del nivel (desaparecería con nextLevel)
+        const levelClear = newAsteroids.length === 0 && !asteroids.some(o => !o.dead);
+        const wantPU = kills >= POWERUP_FORCE_KILLS || Math.random() < Math.min(1, 0.05 + 0.07 * kills);
+        if (!powerUpSpawned && !powerUp && !levelClear && wantPU) {
+          powerUp = new PowerUp(a.x, a.y);
+          powerUpSpawned = true;
+        }
       }
     }
   }
@@ -376,6 +465,11 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
+  if (ship.tripleTimer > 0) {
+    ctx.textAlign = 'left';
+    ctx.fillText(`TRIPLE ${Math.ceil(ship.tripleTimer)}s`, 14, 48);
+  }
+
 }
 
 function drawOverlay(title, sub) {
@@ -394,6 +488,7 @@ function draw() {
 
   particles.forEach(p => p.draw());
   asteroids.forEach(a => a.draw());
+  if (powerUp) powerUp.draw();
   bullets.forEach(b => b.draw());
   ship.draw();
 

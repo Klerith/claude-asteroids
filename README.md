@@ -2,6 +2,11 @@
 
 Clon del clásico arcade **Asteroids** implementado en canvas HTML5 puro, sin dependencias ni bundler.
 
+# Instrucciones
+
+- a
+- b
+
 ## Demo:
 
 [Asteroids demo](https://klerith.github.io/claude-asteroids/)
@@ -47,3 +52,4 @@ Luego visita `http://localhost:3000`.
 - 3 vidas con invencibilidad temporal al reaparecer (parpadeo)
 - Asteroides se parten en fragmentos más pequeños al ser destruidos
 - Partículas de explosión al destruir asteroides
+- Power-up de escudo (verde, "S"): círculo de energía que absorbe 3 impactos o dura 5 s
